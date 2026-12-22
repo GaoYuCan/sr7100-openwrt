@@ -1,0 +1,22 @@
+--- a/drivers/pci/controller/dwc/Kconfig
++++ b/drivers/pci/controller/dwc/Kconfig
+@@ -460,3 +460,10 @@
+ 	  This driver supports TMPV7708 SoC.
+ 
+ endmenu
++
++config PCIE_ZX279133
++	bool "ZTE ZX279133 PCIe0 experimental host"
++	depends on ARM64 && OF && PCI && GPIOLIB && COMMON_CLK && RESET_CONTROLLER
++	select PCIE_DW_HOST
++	select MFD_SYSCON
++
+--- a/drivers/pci/controller/dwc/Makefile
++++ b/drivers/pci/controller/dwc/Makefile
+@@ -49,3 +49,6 @@
+ obj-$(CONFIG_ARM64) += pcie-tegra194-acpi.o
+ endif
+ endif
++
++obj-$(CONFIG_PCIE_ZX279133) += pcie-zx279133-host.o
++pcie-zx279133-host-y := pcie-zx279133.o zx279133-phy.o

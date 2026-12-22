@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+BB=/bin/busybox
+
+fail() {
+    echo "SR7100 runtime stopped: $*" >/dev/console
+    "$BB" sync
+    "$BB" reboot -f
+    exit 1
+}
+"$BB" mount -t proc proc /proc
+"$BB" mount -t sysfs sysfs /sys
+"$BB" mount -t devtmpfs devtmpfs /dev
+"$BB" mkdir -p /rom /system /overlay /newroot
+[ "$("$BB" cat /sys/class/mtd/mtd1/name)" = rootfs ] || fail layout
+"$BB" mount -t squashfs -o ro /dev/mtdblock1 /rom || fail "A26 rootfs"
+/bin/sr7100-plugin-ubi attach || fail attach
+"$BB" mount -t ubifs ubi0:rootfs_data /overlay || fail mount
+[ "$("$BB" cat /overlay/.sr7100-layout)" = sr7100-plugin-expanded-v2 ] || fail layout
+base=/overlay/sr7100-ota
+[ -f "$base/booting" ] && [ ! -e "$base/incomplete" ] || fail state
+[ -d /overlay/upper ] && [ -d /overlay/work ] || fail configuration
+[ -x /rom/etc/init.d/openclash ] && [ -s /rom/lib/firmware/zte/sr7100/mcode_mtk7992.bin ] || fail "missing board files"
+"$BB" mkdir -p /runimage
+"$BB" mount -t tmpfs -o size=24m tmpfs /runimage || fail tmpfs
+"$BB" cp "$base/system/root" /runimage/root || fail "RAM copy"
+"$BB" cmp "$base/system/root" /runimage/root || fail "RAM readback"
+"$BB" mount -t squashfs -o ro,loop /runimage/root /system || fail "new root"
+[ -s "/system/lib/modules/$("$BB" uname -r)/zx279133.ko" ] || fail "kernel mismatch"
+# Never expose the generic image's empty root password in place of A26.
+shadow=/overlay/upper/etc/shadow
+if [ ! -e "$shadow" ] && [ ! -L "$shadow" ]; then
+    umask 077
+    "$BB" cp -p /rom/etc/shadow "$shadow.sr7100" || fail password
+    "$BB" mv "$shadow.sr7100" "$shadow" || fail password
+    "$BB" sync
+    umask 022
+fi
+[ ! -L "$shadow" ] && "$BB" grep -q '^root:[^:]' "$shadow" || fail password
+# Keep board firmware, OpenClash + its dependencies from A26 under the new system.
+"$BB" mount -t overlay overlay -o lowerdir=/system:/rom,upperdir=/overlay/upper,workdir=/overlay/work /newroot || fail overlay
+"$BB" grep -q '^root:[^:]' /newroot/etc/shadow &&
+    [ -x /newroot/usr/sbin/sr7100-upgrade ] && [ -s /newroot/etc/config/network ] &&
+    [ -s /newroot/etc/config/openclash ] || fail "missing settings"
+for dir in rom system runimage overlay proc sys dev; do
+    "$BB" mkdir -p "/newroot/$dir"
+    "$BB" mount --move "/$dir" "/newroot/$dir" || fail "$dir"
+done
+export INITRAMFS=1
+exec "$BB" switch_root /newroot /sbin/init

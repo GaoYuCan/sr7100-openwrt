@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+. /usr/lib/sr7100/verify.sh
+. /usr/lib/sr7100/install.sh
+if [ "$#" = 1 ] && [ "$1" = rescue ]; then
+    p=/overlay
+    check_storage
+    [ -d "$base" ] && [ ! -L "$base/rescue" ] || die "invalid recovery state"
+    touch "$base/rescue"
+    sync
+    echo "LAN1 recovery selected for the next reboot."
+    exit 0
+fi
+[ "$#" = 2 ] || die "expected check|stage and image or rescue"
+case "$1" in check|stage) ;; *) die "unknown operation" ;; esac
+p=/overlay
+check_storage
+pub=$base/release.pub
+image=$2
+[ -s "$pub" ] && [ ! -L "$pub" ] && [ -d "$base/system" ] || die "migration required"
+for marker in booting incomplete rescue; do
+    [ ! -e "$base/$marker" ] || die "boot unconfirmed or rescue pending"
+done
+# Never unlink a backing file still serving the live SquashFS.
+grep -q '^tmpfs /runimage tmpfs ' /proc/mounts || die "RAM image missing"
+loop=$(awk '$2=="/system" && $3=="squashfs" && $4~/^ro,/ {print $1}' /proc/mounts)
+case "$loop" in /dev/loop[0-9]*) ;; *) die "unexpected system mount" ;; esac
+[ "$(cat "/sys/block/${loop##*/}/loop/backing_file")" = /runimage/root ] || die "unsafe backing file"
+check_package
+[ "$1" = stage ] || exit 0
+replace_system
+touch /tmp/sr7100-staged

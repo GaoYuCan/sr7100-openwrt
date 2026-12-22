@@ -1,0 +1,58 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Only used in the disposable QEMU guest. Replace board-only storage by tmpfs.
+[ "$$" = 1 ] && [ -f /firmware.bin ] && [ -f /test ] || exit 1
+set -ex
+trap '/bin/busybox poweroff -f' EXIT
+b=/bin/busybox
+
+fail() {
+    echo "Failed: $*"
+    exit 1
+}
+$b mount -t proc proc /proc
+$b mount -t devtmpfs devtmpfs /dev
+$b mkdir /overlay /system /rom /newroot
+$b mount -t tmpfs tmpfs /overlay
+$b mount -t tmpfs tmpfs /rom
+$b mkdir -p /rom/etc/init.d /rom/lib/firmware/zte/sr7100 /overlay/upper/etc/config /overlay/work
+echo 'root:!:0:0:99999:7:::' >/rom/etc/shadow
+echo mock >/rom/etc/init.d/openclash
+$b chmod +x /rom/etc/init.d/openclash
+echo mock >/rom/lib/firmware/zte/sr7100/mcode_mtk7992.bin
+echo preserved >/overlay/upper/etc/config/openclash
+echo preserved >/overlay/upper/etc/config/network
+echo preserved >/overlay/upper/etc/config/wireless
+echo preserved >/overlay/upper/etc/config/firewall
+echo sr7100-plugin-expanded-v2 >/overlay/.sr7100-layout
+$b mount -t sysfs sysfs /sys
+$b mount -t tmpfs tmpfs /sys/class
+$b mkdir -p /sys/class/mtd/mtd3 /sys/class/ubi/ubi0
+echo Plugin >/sys/class/mtd/mtd3/name
+echo 76808192 >/sys/class/mtd/mtd3/size
+echo 3 >/sys/class/ubi/ubi0/mtd_num
+$b mkdir /mnt
+$b mkdir /mnt/plugin
+$b mount -o bind /overlay /mnt/plugin
+$b cat /proc/mounts >/fake
+echo 'ubi0:rootfs_data /mnt/plugin ubifs rw,relatime 0 0' >>/fake
+$b mount -t tmpfs tmpfs /proc
+$b cp /fake /proc/mounts
+$b mkdir -p /tmp /kit
+$b cp /release.pub /kit/
+export PATH=/bin
+for app in readlink grep cat df awk wc mktemp cp sha256sum cut tar dirname mkdir mv sync rm touch cmp dd du rmdir; do
+    $b ln -s busybox "/bin/$app"
+done
+/bin/sh /seed --offline /mnt/plugin /kit /firmware.bin
+$b umount /mnt/plugin
+$b umount /proc
+base=/overlay/sr7100-ota
+BB=$b
+. /verify.sh
+. /select.sh
+begin_boot
+[ -f "$base/booting" ]
+for f in firmware.bin release.pub test select.sh verify.sh; do $b cp "/$f" /overlay/upper/; done
+# The rest of runtime-init, including the loop mount, overlay and switch_root,
+# is appended by the test runner.

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+
+#include "zx279133.dtsi"
+#include "zx279133-pcie.dtsi"
+
+/ {
+	model = "ZTE SR7100 (BE5100)";
+	compatible = "zte,zx279133-f35sqa", "zte,zx279133";
+
+	aliases {
+		serial0 = &uart0;
+		gpio0 = &gpio0;
+		gpio1 = &gpio1;
+		gpio2 = &gpio2;
+		gpio3 = &gpio3;
+		gpio4 = &gpio4;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyAMA0,115200 earlycon=zteuart,0x10d0d000 rdinit=/init clk_ignore_unused";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		vendor-low@85ff3000 {
+			reg = <0 0x85ff3000 0 0x0000a000>;
+			no-map;
+		};
+
+		vendor-preserve@9a600000 {
+			reg = <0 0x9a600000 0 0x00a00000>;
+			no-map;
+		};
+
+		bmu: buffer@9b000000 {
+			reg = <0 0x9b000000 0 0x00f00000>;
+			no-map;
+		};
+
+		se: buffer@9bf00000 {
+			reg = <0 0x9bf00000 0 0x01000000>;
+			no-map;
+		};
+
+		idm: buffer@9cf00000 {
+			reg = <0 0x9cf00000 0 0x00a00000>;
+			no-map;
+		};
+
+		vendor-preserve@9d900000 {
+			reg = <0 0x9d900000 0 0x02700000>;
+			no-map;
+		};
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&mdio0 {
+	status = "okay";
+
+	gephy_a: ethernet-phy@a {
+		reg = <0xa>;
+	};
+
+	gephy_b: ethernet-phy@b {
+		reg = <0xb>;
+	};
+
+	gephy_c: ethernet-phy@c {
+		reg = <0xc>;
+	};
+};
+
+&{/soc} {
+	idm_cci: syscon@10e00078 {
+		compatible = "zte,zx279133-idm-cci", "syscon";
+		reg = <0 0x10e00078 0 8>;
+	};
+
+	pon_route: syscon@17000080 {
+		compatible = "zte,zx279133-pon-route", "syscon";
+		reg = <0 0x17000080 0 4>;
+	};
+
+	ethernet@19000000 {
+		compatible = "zte,sr7100-nppt-smac1-lab";
+		reg = <0 0x19000000 0 0x1000000>, <0 0x18000000 0 0x1000000>;
+		reg-names = "nppt", "pps";
+		interrupts = <0 5 4>,
+			<0 1 4>,
+			<0 2 4>,
+			<0 3 4>,
+			<0 4 4>;
+		interrupt-names = "nppt", "rx", "idm", "buffer-release", "local-test";
+		clocks = <&topcrm 22>,
+			<&topcrm 23>,
+			<&topcrm 24>,
+			<&topcrm 25>,
+			<&topcrm 20>,
+			<&topcrm 26>;
+		clock-names = "idm-aclk", "tm-aclk", "pclk", "smac-wclk", "woe1-wclk", "mac-wclk";
+		zte,pon-route = <&pon_route>;
+		zte,idm-cci = <&idm_cci>;
+		memory-region = <&bmu>, <&se>, <&idm>;
+		memory-region-names = "bmu", "se-hash", "idm";
+		phy-mode = "internal";
+		phy-handle = <&gephy_b>;
+		local-mac-address = [02 71 00 00 00 01];
+		status = "okay";
+		zte,smac-index = <1>;
+
+		wan-port {
+			phy-mode = "internal";
+			phy-handle = <&gephy_a>;
+		};
+
+		lan2-port {
+			phy-mode = "internal";
+			phy-handle = <&gephy_c>;
+		};
+	};
+
+	spi@10d0f000 {
+		compatible = "zte,sr7100-sfc-readonly-lab";
+		reg = <0 0x10d0f000 0 0x1000>;
+		interrupts = <0 33 4>;
+		clocks = <&lsp0_clk 2>, <&lsp0_clk 3>;
+		clock-names = "pclk", "wclk";
+		resets = <&lsp0_clk 1>;
+		zte,spi-chipselect = <&lsp0_clk 0x2c 0x20000000>;
+		spi-max-frequency = <25000000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&spifc_pins>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		flash@0 {
+			compatible = "spi-nand";
+			reg = <0>;
+			spi-max-frequency = <25000000>;
+			spi-rx-bus-width = <1>;
+			spi-tx-bus-width = <1>;
+			read-only;
+
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				partition@0 {
+					label = "protected-before-rootfs";
+					reg = <0 0xf80000>;
+					read-only;
+				};
+
+				partition@f80000 {
+					label = "rootfs";
+					reg = <0xf80000 0x2440000>;
+					read-only;
+				};
+
+				partition@33c0000 {
+					label = "protected-slots";
+					reg = <0x33c0000 0x300000>;
+					read-only;
+				};
+
+				plugin_data: partition@36c0000 {
+					label = "Plugin";
+					reg = <0x36c0000 0x4940000>;
+					read-only;
+				};
+			};
+		};
+	};
+};
+
+&pcie0 {
+	vendor-power-gpios = <&gpio1 2 0>,
+		<&gpio2 5 0>,
+		<&gpio0 7 0>,
+		<&gpio0 8 0>,
+		<&gpio2 6 0>;
+	status = "okay";
+
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "pci14c3,7992";
+			reg = <0 0 0 0 0>;
+			mediatek,eeprom-data = /incbin/("mt7992-eeprom.bin");
+		};
+	};
+};

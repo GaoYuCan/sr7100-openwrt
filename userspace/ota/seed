@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+[ "$#" = 4 ] && [ "$1" = --offline ] || exit 2
+p=$(readlink -f "$2")
+pub=$(readlink -f "$3/release.pub")
+image=$(readlink -f "$4")
+[ "$p" = /mnt/plugin ] || exit 1
+. "$(dirname "$0")/verify.sh"
+. "$(dirname "$0")/install.sh"
+check_storage
+[ ! -e "$base" ] || die "already provisioned, use recovery"
+for f in network wireless firewall openclash; do
+    [ -s "$p/upper/etc/config/$f" ] || die "missing persisted $f"
+done
+for f in sbin/sysupgrade lib/upgrade/platform.sh usr/libexec/validate_firmware_image usr/sbin/sr7100-upgrade etc/init.d/sr7100-confirm usr/lib/sr7100/install.sh usr/lib/sr7100/verify.sh; do
+    [ ! -e "$p/upper/$f" ] && [ ! -L "$p/upper/$f" ] || die "overlay masks $f"
+done
+check_package
+replace_system
+echo 'System installed. Test recovery.itb over TFTP before changing the boot area.'

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>巡天 BE5100 · 系统恢复</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #eff4f7;
+      color: #172f42;
+      font:
+        16px/1.65 system-ui,
+        sans-serif;
+      margin: 0;
+    }
+    main {
+      max-width: 620px;
+      margin: 8vh auto;
+      padding: 22px;
+    }
+    article {
+      background: white;
+      border: 1px solid #d9e1e8;
+      border-radius: 18px;
+      padding: clamp(20px, 5vw, 36px);
+    }
+    header {
+      font-weight: 600;
+      font-size: 14px;
+      color: #155957;
+      letter-spacing: 0.04em;
+    }
+    h1 {
+      font-size: 30px;
+      margin: 5px 0 14px;
+    }
+    p,
+    small {
+      color: #466075;
+    }
+    code {
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    input {
+      display: block;
+      width: 100%;
+      margin: 24px 0 15px;
+      background: #f6f8fa;
+      border: 1px dashed #9ab0be;
+      border-radius: 10px;
+      padding: 15px;
+    }
+    button {
+      font: inherit;
+      font-weight: 600;
+      padding: 11px 18px;
+      border: 0;
+      border-radius: 9px;
+      cursor: pointer;
+      background: #00685f;
+      color: white;
+      width: 100%;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    #retry {
+      margin-top: 12px;
+      background: #edf4f6;
+      color: #164861;
+    }
+    output {
+      display: block;
+      margin-top: 16px;
+      font-weight: 600;
+    }
+    output[data-error] {
+      color: #a63422;
+    }
+    progress {
+      width: 100%;
+      accent-color: #00685f;
+      margin-top: 14px;
+    }
+    footer {
+      text-align: center;
+      font-size: 13px;
+      margin: 15px;
+      color: #566b7c;
+    }
+  </style>
+  <main>
+    <article>
+      <header>中兴巡天 BE5100　/　LAN1</header>
+      <h1>恢复 OpenWrt 系统</h1>
+      <p>选择解压后的升级包<br /><code>sr7100-sysupgrade.bin</code></p>
+      <p>设备会先验证签名，再替换系统。原有网络配置和 OpenClash 数据会保留。</p>
+      <small
+        >仅支持本机发布密钥签名的单版本固件，最大 20&nbsp;MiB。安装期间请保持供电和网线连接。</small
+      >
+      <input id="file" type="file" accept=".bin" aria-label="选择固件" />
+      <button id="install" disabled>上传并恢复</button>
+      <button id="retry">不写固件，重试启动现有系统</button>
+      <progress hidden max="100"></progress>
+      <output aria-live="polite"></output>
+    </article>
+    <footer>SR7100 　·　 192.168.71.1</footer>
+  </main>
+  <script>
+    const pick = document.querySelector("#file"),
+      install = document.querySelector("#install");
+    const retry = document.querySelector("#retry"),
+      out = document.querySelector("output");
+    const bar = document.querySelector("progress");
+    function statusText(msg, error = false) {
+      out.textContent = msg;
+      out.toggleAttribute("data-error", error);
+    }
+    function select() {
+      const file = pick.files[0];
+      install.disabled =
+        !file || !file.size || file.size > 20 * 1024 * 1024 || !/\.bin$/i.test(file.name);
+      statusText(
+        file && install.disabled ? "请选择大小不超过 20 MiB 的 .bin 固件。" : "",
+        install.disabled,
+      );
+    }
+    function submit(path, file) {
+      pick.disabled = retry.disabled = install.disabled = true;
+      const req = new XMLHttpRequest();
+      req.open("POST", path);
+      req.setRequestHeader("X-SR7100-Rescue", "1");
+      req.setRequestHeader("Content-Type", "application/octet-stream");
+      statusText(file ? "正在上传…" : "正在校验现有系统…");
+      if (file) {
+        bar.hidden = false;
+        req.upload.onprogress = (e) => {
+          if (e.total) bar.value = (100 * e.loaded) / e.total;
+        };
+        req.upload.onload = () => {
+          bar.removeAttribute("value");
+          statusText("正在验证并安装，请勿断电…");
+        };
+      }
+      req.onloadend = () => {
+        bar.hidden = true;
+        if (req.status !== 200) {
+          pick.disabled = retry.disabled = false;
+          select();
+          statusText(req.responseText || "连接已断开。请保持供电，稍后重新打开页面。", true);
+        } else statusText(req.responseText);
+      };
+      req.send(file || null);
+    }
+    pick.onchange = select;
+    install.onclick = () => submit("/install", pick.files[0]);
+    retry.onclick = () => submit("/retry");
+  </script>
+</html>

@@ -1,0 +1,76 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+[ "$$" = 1 ] && [ -f /firmware.bin ] && [ -f /test ] || exit 1
+set -ex
+trap '/bin/busybox poweroff -f' EXIT
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t tmpfs tmpfs /tmp
+mkdir /tmp/sysinfo
+echo zte,zx279133-f35sqa >/tmp/sysinfo/board_name
+cp /firmware.bin /tmp/firmware.bin
+cat /proc/mounts >/tmp/mounts
+echo 'ubi0:rootfs_data /overlay ubifs rw,relatime 0 0' >>/tmp/mounts
+cp /proc/meminfo /tmp/meminfo
+mount -t tmpfs tmpfs /proc
+cp /tmp/mounts /tmp/meminfo /proc/
+base=/overlay/sr7100-ota
+BB=/bin/busybox
+. /verify.sh
+. /select.sh
+image=/tmp/firmware.bin
+if begin_boot; then exit 1; fi
+[ ! -e "$base/0" ] && [ ! -e "$base/1" ] || exit 1
+# Exercise the packaged confirmation service with controlled hardware and services.
+mkdir -p /sys/class/net/lan1 /sys/class/net/lan2 /sys/class/net/wan /sys/class/ieee80211/phy0 /tmp/mock
+cat >/tmp/mock/stub <<'EOF'
+#!/bin/sh
+case "${0##*/}" in
+    ubus) echo '{"up":true}' ;;
+    uci) echo 1 ;;
+    pidof) [ "$1" != clash_meta ] || [ -e /tmp/ready ] ;;
+    reboot) touch /tmp/rebooted ;;
+esac
+EOF
+chmod +x /tmp/mock/stub
+for name in ubus uci pidof sleep reboot logger; do ln -s stub "/tmp/mock/$name"; done
+PATH=/tmp/mock:$PATH /usr/sbin/sr7100-confirm
+[ -e /tmp/rebooted ]
+[ -e "$base/booting" ]
+touch /tmp/ready
+PATH=/tmp/mock:$PATH /usr/sbin/sr7100-confirm
+[ ! -e "$base/booting" ]
+/usr/libexec/validate_firmware_image "$image"
+/sbin/sysupgrade -T "$image"
+/sbin/sysupgrade -b /tmp/backup.tar.gz
+tar -tzf /tmp/backup.tar.gz | grep -q '^etc/config/network$'
+if /sbin/sysupgrade -n -T "$image"; then exit 1; fi
+echo 1 >/sys/class/ubi/ubi0/mtd_num
+if /sbin/sysupgrade -T -F "$image"; then exit 1; fi
+echo 3 >/sys/class/ubi/ubi0/mtd_num
+echo broken >"$base/release.pub"
+if /sbin/sysupgrade -T -F "$image"; then exit 1; fi
+cp /release.pub "$base/release.pub"
+[ ! -e "$base/incomplete" ]
+# Change the old backing payload on disk. The running copy must stay valid.
+echo old >>"$base/system/root"
+. /lib/upgrade/platform.sh
+platform_pre_upgrade "$image"
+platform_do_upgrade "$image"
+cmp "$base/system/root" /runimage/root
+[ ! -e "$base/incomplete" ]
+/usr/sbin/sr7100-upgrade rescue
+if begin_boot; then exit 1; fi
+rm "$base/rescue"
+touch "$base/incomplete"
+if begin_boot; then exit 1; fi
+rm "$base/incomplete"
+begin_boot
+[ -f "$base/booting" ]
+rm "$base/booting"
+echo corrupt >>"$base/system/root"
+if begin_boot; then exit 1; fi
+[ "$(cat /etc/config/openclash)" = preserved ]
+[ "$(cat /etc/config/network)" = preserved ]
+cmp /rom/etc/shadow /etc/shadow
+echo SR7100-OTA-PASSED
+poweroff -f

@@ -1,0 +1,116 @@
+--- a/arch/arm64/Kconfig.platforms
++++ b/arch/arm64/Kconfig.platforms
+@@ -397,3 +397,11 @@
+ 	  This enables support for Xilinx ZynqMP Family
+ 
+ endmenu # "Platform selection"
++
++config ARCH_ZX279133
++	bool "ZTE ZX279133 development platform"
++	select ARM_AMBA
++	select COMMON_CLK
++	help
++	  Enable the local ZX279133 platform port. Hardware handoff is experimental.
++
+--- a/drivers/clk/Kconfig
++++ b/drivers/clk/Kconfig
+@@ -545,3 +545,10 @@
+ 	  Kunit test for the clk-fractional-divider type.
+ 
+ endif
++
++config COMMON_CLK_ZX279133
++	bool "ZTE ZX279133 clocks"
++	depends on ARM64 && COMMON_CLK
++	select RESET_CONTROLLER
++	select RESET_SIMPLE
++
+--- a/drivers/clk/Makefile
++++ b/drivers/clk/Makefile
+@@ -148,3 +148,5 @@
+ obj-y					+= xilinx/
+ obj-$(CONFIG_ARCH_ZYNQ)			+= zynq/
+ obj-$(CONFIG_COMMON_CLK_ZYNQMP)         += zynqmp/
++
++obj-$(CONFIG_COMMON_CLK_ZX279133) += clk-zx279133.o
+--- a/drivers/gpio/Kconfig
++++ b/drivers/gpio/Kconfig
+@@ -1945,3 +1945,9 @@
+ 	  will be called 'gpio-cascade'.
+ 
+ endif
++
++config GPIO_ZX279133
++	bool "ZTE ZX279133 GPIO"
++	depends on ARM64 && GPIOLIB && OF_GPIO
++	select GPIOLIB_IRQCHIP
++
+--- a/drivers/gpio/Makefile
++++ b/drivers/gpio/Makefile
+@@ -205,3 +205,5 @@
+ obj-$(CONFIG_GPIO_ZEVIO)		+= gpio-zevio.o
+ obj-$(CONFIG_GPIO_ZYNQ)			+= gpio-zynq.o
+ obj-$(CONFIG_GPIO_ZYNQMP_MODEPIN)	+= gpio-zynqmp-modepin.o
++
++obj-$(CONFIG_GPIO_ZX279133) += gpio-zx279133.o
+--- a/drivers/net/mdio/Kconfig
++++ b/drivers/net/mdio/Kconfig
+@@ -300,3 +300,8 @@
+ 
+ endif
+ endif
++
++config MDIO_ZX279133
++	tristate "ZTE ZX279133 MDIO bus controller"
++	depends on OF_MDIO && HAS_IOMEM && COMMON_CLK_ZX279133 && RESET_CONTROLLER
++
+--- a/drivers/net/mdio/Makefile
++++ b/drivers/net/mdio/Makefile
+@@ -32,3 +32,5 @@
+ obj-$(CONFIG_MDIO_BUS_MUX_MESON_GXL)	+= mdio-mux-meson-gxl.o
+ obj-$(CONFIG_MDIO_BUS_MUX_MMIOREG) 	+= mdio-mux-mmioreg.o
+ obj-$(CONFIG_MDIO_BUS_MUX_MULTIPLEXER) 	+= mdio-mux-multiplexer.o
++
++obj-$(CONFIG_MDIO_ZX279133) += mdio-zx279133.o
+--- a/drivers/pinctrl/Kconfig
++++ b/drivers/pinctrl/Kconfig
+@@ -620,3 +620,10 @@
+ source "drivers/pinctrl/vt8500/Kconfig"
+ 
+ endif
++
++config PINCTRL_ZX279133
++	bool "ZTE ZX279133 pin controller"
++	depends on ARM64 && PINCTRL
++	select PINMUX
++	select GENERIC_PINCONF
++
+--- a/drivers/pinctrl/Makefile
++++ b/drivers/pinctrl/Makefile
+@@ -87,3 +87,5 @@
+ obj-$(CONFIG_PINCTRL_UNIPHIER)	+= uniphier/
+ obj-$(CONFIG_PINCTRL_VISCONTI)	+= visconti/
+ obj-$(CONFIG_ARCH_VT8500)	+= vt8500/
++
++obj-$(CONFIG_PINCTRL_ZX279133) += pinctrl-zx279133.o
+--- a/drivers/watchdog/Kconfig
++++ b/drivers/watchdog/Kconfig
+@@ -2300,3 +2300,10 @@
+ 	  module will be called keembay_wdt.
+ 
+ endif # WATCHDOG
++
++config ZX279133_WATCHDOG
++	bool "ZTE ZX279133 watchdog"
++	depends on ARM64 && WATCHDOG && OF
++	select WATCHDOG_CORE
++	select MFD_SYSCON
++
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -238,3 +238,5 @@
+ obj-$(CONFIG_RAVE_SP_WATCHDOG) += rave-sp-wdt.o
+ obj-$(CONFIG_STPMIC1_WATCHDOG) += stpmic1_wdt.o
+ obj-$(CONFIG_SL28CPLD_WATCHDOG) += sl28cpld_wdt.o
++
++obj-$(CONFIG_ZX279133_WATCHDOG) += zx279133_wdt.o

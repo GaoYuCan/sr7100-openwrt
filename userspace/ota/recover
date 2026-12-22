@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+. /verify.sh
+. /install.sh
+p=/overlay
+(check_storage) || exit 10
+base=$p/sr7100-ota
+pub=/release.pub
+case "$1" in
+    retry)
+        [ ! -e "$base/incomplete" ] && cmp "$pub" "$base/release.pub" &&
+            sr_verify "$base/system" "$pub" || exit 11
+        rm -f "$base/booting" "$base/rescue"
+        sync
+        ;;
+    install)
+        image=/tmp/firmware.bin
+        check_package
+        replace_system
+        ;;
+    *) exit 2 ;;
+esac

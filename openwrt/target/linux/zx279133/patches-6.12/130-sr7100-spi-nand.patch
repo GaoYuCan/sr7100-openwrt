@@ -1,0 +1,199 @@
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -20,6 +20,13 @@
+ #include <linux/spi/spi.h>
+ #include <linux/spi/spi-mem.h>
+ 
++/* Experimental SR7100 controller is intrinsically read-only, independent of partitions. */
++static bool spinand_sr7100_readonly(struct spinand_device *spinand)
++{
++ return of_device_is_compatible(spinand->spimem->spi->controller->dev.of_node,
++                                "zte,sr7100-sfc-readonly-lab");
++}
++
+ static int spinand_read_reg_op(struct spinand_device *spinand, u8 reg, u8 *val)
+ {
+ 	struct spi_mem_op op = SPINAND_GET_FEATURE_OP(reg,
+@@ -39,6 +46,8 @@
+ 	struct spi_mem_op op = SPINAND_SET_FEATURE_OP(reg,
+ 						      spinand->scratchbuf);
+ 
++	if (spinand_sr7100_readonly(spinand))
++		return -EROFS;
+ 	*spinand->scratchbuf = val;
+ 	return spi_mem_exec_op(spinand->spimem, &op);
+ }
+@@ -594,6 +603,14 @@
+ 	struct spi_mem_op op = SPINAND_RESET_OP;
+ 	int ret;
+ 
++ if (spinand_sr7100_readonly(spinand)) {
++  u8 status;
++  ret = spinand_read_status(spinand, &status);
++  if (ret)
++   return ret;
++  if (status & (BIT(0) | BIT(1)))
++   return -EBUSY; /* Do not interrupt an operation or an armed write. */
++ }
+ 	ret = spi_mem_exec_op(spinand->spimem, &op);
+ 	if (ret)
+ 		return ret;
+@@ -892,6 +909,9 @@
+ 	bool disable_ecc = false;
+ 	int ret = 0;
+ 
++	if (spinand_sr7100_readonly(spinand))
++		return -EROFS;
++
+ 	if (ops->mode == MTD_OPS_RAW || !mtd->ooblayout)
+ 		disable_ecc = true;
+ 
+@@ -947,7 +967,20 @@
+ 
+ 	nanddev_offs_to_pos(nand, offs, &pos);
+ 	mutex_lock(&spinand->lock);
+-	ret = nanddev_isbad(nand, &pos);
++ if (spinand_sr7100_readonly(spinand)) {
++  u8 marker[2] = { 0 };
++  struct nand_page_io_req req = {
++   .pos = pos, .ooblen = sizeof(marker), .ooboffs = 0,
++   .oobbuf.in = marker, .mode = MTD_OPS_PLACE_OOB,
++  };
++  ret = spinand_select_target(spinand, pos.target);
++  if (!ret)
++   ret = spinand_read_page(spinand, &req);
++  if (ret >= 0)
++   ret = marker[0] != 0xff || marker[1] != 0xff;
++ } else {
++  ret = nanddev_isbad(nand, &pos);
++ }
+ 	mutex_unlock(&spinand->lock);
+ 
+ 	return ret;
+@@ -966,6 +999,9 @@
+ 	};
+ 	int ret;
+ 
++	if (spinand_sr7100_readonly(spinand))
++		return -EROFS;
++
+ 	ret = spinand_select_target(spinand, pos->target);
+ 	if (ret)
+ 		return ret;
+@@ -983,6 +1019,9 @@
+ 	struct spinand_device *spinand = nand_to_spinand(nand);
+ 	struct nand_pos pos;
+ 	int ret;
++
++	if (spinand_sr7100_readonly(spinand))
++		return -EROFS;
+ 
+ 	nanddev_offs_to_pos(nand, offs, &pos);
+ 	mutex_lock(&spinand->lock);
+@@ -998,6 +1037,9 @@
+ 	u8 status;
+ 	int ret;
+ 
++	if (spinand_sr7100_readonly(spinand))
++		return -EROFS;
++
+ 	ret = spinand_select_target(spinand, pos->target);
+ 	if (ret)
+ 		return ret;
+@@ -1026,6 +1068,9 @@
+ {
+ 	struct spinand_device *spinand = mtd_to_spinand(mtd);
+ 	int ret;
++
++	if (spinand_sr7100_readonly(spinand))
++		return -EROFS;
+ 
+ 	mutex_lock(&spinand->lock);
+ 	ret = nanddev_mtd_erase(mtd, einfo);
+@@ -1093,6 +1138,18 @@
+ 	info.offset = plane << fls(nand->memorg.pagesize);
+ 
+ 	info.length = nanddev_page_size(nand) + nanddev_per_page_oobsize(nand);
++ if (spinand_sr7100_readonly(spinand)) {
++  if (nand->ecc.engine->integration == NAND_ECC_ENGINE_INTEGRATION_PIPELINED)
++   return -EOPNOTSUPP;
++  info.op_tmpl = *spinand->op_templates.read_cache;
++  desc = spinand_create_rdesc(spinand, &info);
++  if (IS_ERR(desc))
++   return PTR_ERR(desc);
++  spinand->dirmaps[plane].rdesc = desc;
++  spinand->dirmaps[plane].rdesc_ecc = desc;
++  return 0;
++ }
++
+ 	info.op_tmpl = *spinand->op_templates.update_cache;
+ 	desc = devm_spi_mem_dirmap_create(&spinand->spimem->spi->dev,
+ 					  spinand->spimem, &info);
+@@ -1396,6 +1453,26 @@
+ 	if (ret)
+ 		return ret;
+ 
++ if (spinand_sr7100_readonly(spinand)) {
++  u8 protection;
++  u8 cfg = spinand->cfg_cache[0];
++  /* W25N01KV: ECC=bit4, BUF=bit3, OTP=bit6, SR1-L=bit7, OTP-L=bit5. */
++  if (nand->memorg.ntargets != 1 || spinand->id.data[0] != 0xef ||
++      spinand->id.data[1] != 0xae || spinand->id.data[2] != 0x21)
++   return -ENODEV;
++  ret = spinand_read_reg_op(spinand, REG_BLOCK_LOCK, &protection);
++  if (ret)
++   return ret;
++  dev_info(dev, "SR7100 read-only: cfg=%02x protection=%02x; no unlock/config writes\n",
++           cfg, protection);
++  if ((cfg & (BIT(4) | BIT(3))) != (BIT(4) | BIT(3)) ||
++      (cfg & (BIT(7) | BIT(6) | BIT(5)))) {
++   dev_err(dev, "inherited NAND mode unsafe for ECC buffer reads; refusing probe\n");
++   return -EOPNOTSUPP;
++  }
++  return 0;
++ }
++
+ 	ret = spinand_init_quad_enable(spinand);
+ 	if (ret)
+ 		return ret;
+@@ -1442,7 +1519,8 @@
+ 	if (ret)
+ 		return;
+ 
+-	spinand_ecc_enable(spinand, false);
++	if (!spinand_sr7100_readonly(spinand))
++		spinand_ecc_enable(spinand, false);
+ }
+ 
+ static int spinand_init(struct spinand_device *spinand)
+@@ -1494,7 +1572,8 @@
+ 	nand->ecc.defaults.engine_type = NAND_ECC_ENGINE_TYPE_ON_DIE;
+ 	nand->ecc.ondie_engine = &spinand_ondie_ecc_engine;
+ 
+-	spinand_ecc_enable(spinand, false);
++	if (!spinand_sr7100_readonly(spinand))
++		spinand_ecc_enable(spinand, false);
+ 	ret = nanddev_ecc_engine_init(nand);
+ 	if (ret)
+ 		goto err_cleanup_nanddev;
+@@ -1503,8 +1582,11 @@
+ 	 * Continuous read can only be enabled with an on-die ECC engine, so the
+ 	 * ECC initialization must have happened previously.
+ 	 */
+-	spinand_cont_read_init(spinand);
+-
++	if (!spinand_sr7100_readonly(spinand))
++		spinand_cont_read_init(spinand);
++
++	if (spinand_sr7100_readonly(spinand))
++		mtd->flags &= ~MTD_WRITEABLE;
+ 	mtd->_read_oob = spinand_mtd_read;
+ 	mtd->_write_oob = spinand_mtd_write;
+ 	mtd->_block_isbad = spinand_mtd_block_isbad;
+--- a/drivers/spi/Makefile
++++ b/drivers/spi/Makefile
+@@ -161,3 +161,4 @@
+ # SPI slave protocol handlers
+ obj-$(CONFIG_SPI_SLAVE_TIME)		+= spi-slave-time.o
+ obj-$(CONFIG_SPI_SLAVE_SYSTEM_CONTROL)	+= spi-slave-system-control.o
++obj-y += spi-zx279133-sfc.o

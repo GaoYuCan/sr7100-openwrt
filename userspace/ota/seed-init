@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Serial console only. Do not attach UBI before explicit local confirmation.
+set -eu
+export PATH=/bin
+b=/bin/busybox
+$b mount -t proc proc /proc
+$b mount -t sysfs sysfs /sys
+$b mount -t devtmpfs devtmpfs /dev
+$b mkdir -p /mnt/plugin /tmp
+for app in readlink grep cat df awk wc mktemp cp sha256sum cut tar dirname mkdir mv sync rm rmdir touch dd du; do
+    $b ln -s busybox "/bin/$app"
+done
+echo 'SR7100 offline migration. Back up A26 and Plugin before continuing.'
+echo 'Type SEED to install the first signed system in Plugin, or power off to cancel.'
+read -r answer || answer=
+if [ "$answer" != SEED ]; then
+    echo 'Cancelled. No UBI attach requested.'
+    exec "$b" sh
+fi
+/bin/sr7100-plugin-ubi attach
+$b mount -t ubifs ubi0:rootfs_data /mnt/plugin
+result=0
+/bin/sh /seed --offline /mnt/plugin / /firmware.bin || result=$?
+$b sync
+$b umount /mnt/plugin
+echo "Offline seed result $result. No automatic reboot."
+exec "$b" sh

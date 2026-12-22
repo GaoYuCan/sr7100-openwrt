@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 lives entirely in the fixed FIT. Nothing from Plugin is executed here.
+set -u
+umask 077
+export PATH=/bin
+b=/bin/busybox
+$b mount -t proc proc /proc
+$b mount -t sysfs sysfs /sys
+$b mount -t devtmpfs devtmpfs /dev
+$b mkdir -p /overlay /ram /tmp /var/run /etc
+$b mount -t tmpfs -o size=48m tmpfs /ram
+$b mount -t tmpfs -o size=64m tmpfs /tmp
+for app in grep cat df awk wc mktemp cp sha256sum tar mkdir mv rm rmdir sync dd du cmp touch sleep; do
+    $b ln -s busybox "/bin/$app"
+done
+. /verify.sh
+. /select.sh
+p=/overlay
+base=$p/sr7100-ota
+
+handoff() {
+    begin_boot || return 1
+    $b zcat "$base/system/kernel" >/ram/Image || return 1
+    # Reuse the fixed, trusted init files. No second copy of the runtime in Plugin.
+    (cd / && printf '%s\n' bin lib dev proc sys bin/sh bin/busybox bin/sr7100-plugin-ubi dev/console |
+        $b cpio -o -H newc >/ram/runtime.cpio) || return 1
+    (cd /ram && cp /runtime-init init && printf 'init\n' |
+        $b cpio -o -H newc >>/ram/runtime.cpio) || return 1
+    /bin/handoff
+}
+
+if /bin/sr7100-plugin-ubi attach && $b mount -t ubifs ubi0:rootfs_data /overlay &&
+    (
+        set -e
+        . /install.sh
+        check_storage
+    ); then
+    handoff
+fi
+echo 'Starting fixed LAN1 recovery' >/dev/console
+rm -f /ram/Image /ram/runtime.cpio
+# The normal boot path never starts Ethernet DMA.
+$b insmod /net/sr7100-gephy.ko && $b insmod /net/zx279133.ko
+exec /bin/sh /serve

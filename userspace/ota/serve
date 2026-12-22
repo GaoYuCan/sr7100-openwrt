@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -u
+b=/bin/busybox
+until $b ifconfig lan1 192.168.71.1 netmask 255.255.255.0 up; do
+    echo 'Waiting for LAN1' >/dev/console
+    sleep 3
+done
+echo 'LAN1 recovery available at http://192.168.71.1/' >/dev/console
+touch /tmp/leases
+$b udhcpd -f -a 200 /udhcpd.conf &
+while :; do
+    if /bin/rescue-http; then
+        sync
+        sleep 3
+        $b umount /overlay
+        $b reboot -f
+    fi
+    sleep 1
+done

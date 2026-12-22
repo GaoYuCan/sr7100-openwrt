@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Run via procd, after network and OpenClash have had time to come up.
+set -eu
+base=/overlay/sr7100-ota
+[ -f "$base/booting" ] || exit 0
+. /usr/lib/sr7100/verify.sh
+sr_verify "$base/system" "$base/release.pub"
+read -r _ version kernel <"$base/system/CONTROL"
+. /etc/openwrt_release
+[ "$DISTRIB_RELEASE" = "$version" ] && [ "$(uname -r)" = "$kernel" ] || exit 1
+
+healthy() {
+    pidof uhttpd >/dev/null && pidof dnsmasq >/dev/null || return 1
+    [ "$(ubus call network.interface.lan status | jsonfilter -e '@.up')" = true ] || return 1
+    for port in lan1 lan2 wan; do [ -d "/sys/class/net/$port" ] || return 1; done
+    [ -d /sys/class/ieee80211/phy0 ] || return 1
+    [ -s /etc/config/openclash ] && [ -x /etc/init.d/openclash ] || return 1
+    if [ "$(uci -q get openclash.config.enable)" = 1 ]; then
+        pidof clash_meta mihomo clash >/dev/null || return 1
+    fi
+}
+count=0
+while [ "$count" -lt 30 ]; do
+    sleep 10
+    if healthy; then
+        sleep 10
+        if healthy; then
+            rm -f "$base/booting"
+            sync
+            logger -t sr7100 "confirmed running system"
+            exit 0
+        fi
+    fi
+    count=$((count + 1))
+done
+logger -t sr7100 "health check failed, rebooting to wired recovery"
+sync
+reboot

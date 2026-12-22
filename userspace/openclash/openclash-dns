@@ -1,0 +1,32 @@
+#!/bin/sh
+# Keep bootstrap DNS independent, and route fallback DoH via the active rules.
+set -eu
+[ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
+exec ruby -ryaml - "$1" <<'RUBY'
+path = ARGV.fetch(0)
+config = YAML.load_file(path, aliases: true)
+dns = config['dns']
+exit 0 unless dns.is_a?(Hash)
+old = Marshal.dump(dns)
+port = dns['listen'].to_s[/:(\d+)\z/,1] || '7874'
+loopback = %r{\A(?:(?:udp|tcp)://)?(?:127\.0\.0\.1|localhost|\[::1\]):#{Regexp.escape(port)}(?:[/#].*)?\z}i
+bootstrap = Array(dns['proxy-server-nameserver']).reject { |s| loopback.match?(s.to_s) }
+dns['proxy-server-nameserver'] = (bootstrap + ['223.5.5.5', '119.29.29.29']).uniq
+if dns['fallback'].is_a?(Array)
+  dns['fallback'].map! do |s|
+    s.to_s.match?(%r{\Ahttps://(?:8\.8\.8\.8|8\.8\.4\.4)/dns-query\z}) ? s + '#RULES' : s
+  end
+end
+exit 0 if old == Marshal.dump(dns)
+temp = "#{path}.dns-#{$$}"
+begin
+  File.open(temp, File::WRONLY | File::CREAT | File::EXCL, 0600) do |f|
+    f.write(YAML.dump(config))
+    f.flush
+    f.fsync
+  end
+  File.rename(temp,path)
+ensure
+  File.unlink(temp) if File.exist?(temp)
+end
+RUBY
